@@ -1,0 +1,319 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>DNA 塩基配列 ビジュアライザ</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  body { background: #0a0f1e; }
+  .base-A { color: #4ade80; font-weight: bold; }
+  .base-T { color: #f87171; font-weight: bold; }
+  .base-G { color: #60a5fa; font-weight: bold; }
+  .base-C { color: #facc15; font-weight: bold; }
+  .base-other { color: #94a3b8; }
+  .base-highlight { background: rgba(251,191,36,0.35); border-radius: 2px; }
+  #sequence-display { font-family: 'Courier New', monospace; font-size: 14px; line-height: 1.8; word-break: break-all; letter-spacing: 1px; }
+  #complement-display { font-family: 'Courier New', monospace; font-size: 14px; line-height: 1.8; word-break: break-all; letter-spacing: 1px; }
+  #codon-display { font-family: 'Courier New', monospace; font-size: 13px; line-height: 2; word-break: break-all; }
+  .codon-block { display: inline-block; border: 1px solid rgba(99,102,241,0.3); border-radius: 3px; margin: 1px; padding: 0 2px; }
+  .bar-fill { transition: width 0.4s ease; }
+  .enzyme-tag { display: inline-block; background: rgba(251,191,36,0.2); border: 1px solid #facc15; border-radius: 3px; padding: 0 2px; cursor: pointer; }
+</style>
+</head>
+<body class="min-h-screen text-white">
+<div class="max-w-4xl mx-auto px-4 py-8">
+  <header class="text-center mb-8">
+    <h1 class="text-2xl font-bold text-emerald-300">🧬 DNA 塩基配列 ビジュアライザ</h1>
+    <p class="text-slate-400 text-sm mt-1">A/T/G/C 色分け・GC比率・モチーフ検索</p>
+  </header>
+
+  <!-- Input section -->
+  <div class="bg-slate-800/80 rounded-2xl p-5 mb-5">
+    <div class="flex items-center justify-between mb-3">
+      <label class="font-semibold text-slate-200" for="dna-input">塩基配列を入力 (A/T/G/C)</label>
+      <div class="flex gap-2">
+        <select id="sample-select" onchange="loadSample()" class="bg-slate-700 text-slate-300 px-3 py-1.5 rounded-lg text-sm border border-slate-600 focus:outline-none">
+          <option value="">サンプルを選択...</option>
+          <option value="brca1">BRCA1 フラグメント</option>
+          <option value="telomere">テロメア反復配列</option>
+          <option value="gcrich">GCリッチ配列</option>
+          <option value="ecori">EcoRI認識部位を含む</option>
+          <option value="kozak">Kozak配列</option>
+        </select>
+        <button onclick="clearInput()" class="bg-slate-700 hover:bg-slate-600 text-slate-400 px-3 py-1.5 rounded-lg text-sm transition-colors">クリア</button>
+      </div>
+    </div>
+    <textarea id="dna-input" rows="4" placeholder="ATCGATCGATCG... (スペース・改行は自動で除去されます)"
+      class="w-full bg-slate-900 text-white font-mono text-sm px-4 py-3 rounded-xl border border-slate-600 focus:border-emerald-500 outline-none resize-none"
+      oninput="analyze()"
+      aria-label="DNA塩基配列入力"></textarea>
+    <div class="text-xs text-slate-500 mt-2">A=<span class="base-A">緑</span>、T=<span class="base-T">赤</span>、G=<span class="base-G">青</span>、C=<span class="base-C">黄</span></div>
+  </div>
+
+  <!-- Stats -->
+  <div id="stats-section" class="hidden">
+    <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-5">
+      <div class="bg-slate-800 rounded-xl p-4 text-center">
+        <div class="text-2xl font-bold text-white" id="stat-len">0</div>
+        <div class="text-xs text-slate-400 mt-1">全長 (bp)</div>
+      </div>
+      <div class="bg-slate-800 rounded-xl p-4 text-center">
+        <div class="text-2xl font-bold text-emerald-400" id="stat-gc">0%</div>
+        <div class="text-xs text-slate-400 mt-1">GC含量</div>
+      </div>
+      <div class="bg-slate-800 rounded-xl p-4 text-center">
+        <div class="text-2xl font-bold text-blue-400" id="stat-valid">0</div>
+        <div class="text-xs text-slate-400 mt-1">有効塩基</div>
+      </div>
+      <div class="bg-slate-800 rounded-xl p-4 text-center">
+        <div class="text-2xl font-bold text-purple-400" id="stat-codons">0</div>
+        <div class="text-xs text-slate-400 mt-1">コドン数</div>
+      </div>
+    </div>
+
+    <!-- Base composition -->
+    <div class="bg-slate-800 rounded-2xl p-5 mb-5">
+      <h2 class="font-semibold text-slate-200 mb-4">塩基組成</h2>
+      <div class="space-y-3">
+        <div class="flex items-center gap-3">
+          <span class="base-A w-4 text-center font-bold">A</span>
+          <div class="flex-1 bg-slate-700 rounded-full h-5">
+            <div id="bar-A" class="bar-fill bg-green-500 h-5 rounded-full" style="width:0%"></div>
+          </div>
+          <span id="pct-A" class="text-slate-300 text-sm w-20 text-right">0 (0%)</span>
+        </div>
+        <div class="flex items-center gap-3">
+          <span class="base-T w-4 text-center font-bold">T</span>
+          <div class="flex-1 bg-slate-700 rounded-full h-5">
+            <div id="bar-T" class="bar-fill bg-red-500 h-5 rounded-full" style="width:0%"></div>
+          </div>
+          <span id="pct-T" class="text-slate-300 text-sm w-20 text-right">0 (0%)</span>
+        </div>
+        <div class="flex items-center gap-3">
+          <span class="base-G w-4 text-center font-bold">G</span>
+          <div class="flex-1 bg-slate-700 rounded-full h-5">
+            <div id="bar-G" class="bar-fill bg-blue-500 h-5 rounded-full" style="width:0%"></div>
+          </div>
+          <span id="pct-G" class="text-slate-300 text-sm w-20 text-right">0 (0%)</span>
+        </div>
+        <div class="flex items-center gap-3">
+          <span class="base-C w-4 text-center font-bold">C</span>
+          <div class="flex-1 bg-slate-700 rounded-full h-5">
+            <div id="bar-C" class="bar-fill bg-yellow-500 h-5 rounded-full" style="width:0%"></div>
+          </div>
+          <span id="pct-C" class="text-slate-300 text-sm w-20 text-right">0 (0%)</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Restriction enzyme search -->
+    <div class="bg-slate-800 rounded-2xl p-5 mb-5">
+      <h2 class="font-semibold text-slate-200 mb-3">制限酵素認識サイト検索</h2>
+      <div class="flex gap-2 mb-3">
+        <select id="enzyme-preset" onchange="loadEnzyme()" class="bg-slate-700 text-slate-300 px-3 py-2 rounded-lg text-sm border border-slate-600 focus:outline-none">
+          <option value="">プリセット酵素...</option>
+          <option value="GAATTC">EcoRI (GAATTC)</option>
+          <option value="AAGCTT">HindIII (AAGCTT)</option>
+          <option value="GGATCC">BamHI (GGATCC)</option>
+          <option value="CTCGAG">XhoI (CTCGAG)</option>
+          <option value="GCGGCCGC">NotI (GCGGCCGC)</option>
+          <option value="AGATCT">BglII (AGATCT)</option>
+          <option value="GTCGAC">SalI (GTCGAC)</option>
+          <option value="CCCGGG">SmaI (CCCGGG)</option>
+        </select>
+        <input type="text" id="motif-input" placeholder="パターン (例: GAATTC)"
+          class="flex-1 bg-slate-700 text-white font-mono px-3 py-2 rounded-lg text-sm border border-slate-600 focus:border-emerald-500 outline-none uppercase"
+          oninput="this.value=this.value.toUpperCase()">
+        <button onclick="searchMotif()" class="bg-emerald-600 hover:bg-emerald-500 text-white px-4 py-2 rounded-lg text-sm transition-colors font-medium">検索</button>
+      </div>
+      <div id="motif-result" class="text-sm text-slate-400">パターンを入力して検索してください</div>
+    </div>
+
+    <!-- Visualized sequence -->
+    <div class="bg-slate-800 rounded-2xl p-5 mb-5">
+      <h2 class="font-semibold text-slate-200 mb-3">塩基配列（色分け）</h2>
+      <div id="ruler" class="text-slate-600 text-xs font-mono mb-1"></div>
+      <div id="sequence-display" class="bg-slate-900 rounded-xl p-4 max-h-64 overflow-y-auto" role="region" aria-label="色分けされた塩基配列"></div>
+    </div>
+
+    <!-- Complement strand -->
+    <div class="bg-slate-800 rounded-2xl p-5 mb-5">
+      <h2 class="font-semibold text-slate-200 mb-3">相補鎖 (3'→5')</h2>
+      <div class="text-xs text-slate-500 mb-2">A↔T, G↔C で置換</div>
+      <div id="complement-display" class="bg-slate-900 rounded-xl p-4 max-h-48 overflow-y-auto" role="region" aria-label="相補鎖配列"></div>
+    </div>
+
+    <!-- Codon reading frames -->
+    <div class="bg-slate-800 rounded-2xl p-5">
+      <h2 class="font-semibold text-slate-200 mb-2">コドン読み枠 (ORF +1)</h2>
+      <div class="text-xs text-slate-500 mb-3">3塩基ずつグループ化（開始コドン ATG に注目）</div>
+      <div id="codon-display" class="bg-slate-900 rounded-xl p-4 max-h-48 overflow-y-auto" role="region" aria-label="コドン表示"></div>
+    </div>
+  </div>
+
+  <div id="empty-state" class="text-center text-slate-500 py-16">
+    <div class="text-5xl mb-4">🧬</div>
+    <p>塩基配列を入力するか、サンプルを選択してください</p>
+  </div>
+</div>
+
+<script>
+const SAMPLES = {
+  brca1: 'ATGGATTTATCTGCTCTTCGCGTTGAAGAAGTACAAAATGTCATTAGTCCTTGGCACGGTATGTGGCAATGAGAATAAAGCCATTGCTAAGGAGGGACTGGACTCTGATGCAGAGAAACCTGACCCTGAGAATGACTTAACTGAGATGCAGAAGATCCTGAAGGAGAACAGAGAGAACTATGTTAAAATAAAGCAACAGAATGAAAATCTTGAAAATGAACTTAAGAAATCTGTTAACCCAGAAGTTAAATCAGAAACTGGCTTTTCTGGAAAATGATGCAGAAATGGAAAAATTAGAAAGAGCAAAGAAATCATCAGATGGGATAACAGACTCAAAAATGAAAGCA',
+  telomere: 'TTAGGGTTAGGGTTAGGGTTAGGGTTAGGGTTAGGGTTAGGGTTAGGGTTAGGGTTAGGGTTAGGGTTAGGGTTAGGGTTAGGGTTAGGGTTAGGGTTAGGGTTAGGGTTAGGG',
+  gcrich: 'GCGCGCGCGCGCGCGCGGCGGCGGCGGCGGCGGCGGCGGCGGCGGCGGCGGCGGCGGCGGCGGCGGCGCCCGGGCCCGGGCCCGGGCCCGGGCCCGGGCCCGGGCCCGGGCCCGGG',
+  ecori: 'ATCGATCGATCGAATTCATCGATCGATCGATCGAATTCATCGATCGATCGATCGAATTCATCGATCGATCG',
+  kozak: 'GCCACCATGGTGAGCAAGGGCGAGGAGCTGTTCACCGGGGTGGTGCCCATCCTGGTCGAGCTGGACGGCGACGTAAACGGCCACAAGTTCAGCGTGTCCGGCGAGGGCGAGGGCGATGCCACCTACGGCAAGCTGACCCTGAAGTTCATCTGCACCACCGGCAAGCTGCCCGTGCCCTGGCCCACCCTCGTGACCACCTTCGGCTACGGCCTGCAGTGCTTCGCCCGCTACCCCGACCACATGAAGCAGCACGACTTCTTCAAGTCCGCCATGCCCGAAGGCTACGTCCAGGAGCGCACCATCTTCTTCAAGGACGACGGCAACTACAAGACCCGCGCCGAGGTGAAGTTCGAGGGCGACACCCTGGTGAACCGCATCGAGCTGAAGGGCATCGACTTCAAGGAGGACGGCAACATCCTGGGGCACAAGCTGGAGTACAACTACAACAGCCACAACGTCTATATCATGGCCGACAAGCAGAAGAACGGCATCAAGGTGAACTTCAAGATCCGCCACAACATCGAGGACGGCAGCGTGCAGCTCGCCGACCACTACCAGCAGAACACCCCCATCGGCGACGGCCCCGTGCTGCTGCCCGACAACCACTACCTGAGCTACCAGTCCGCCCTGAGCAAAGACCCCAACGAGAAGCGCGATCACATGGTCCTGCTGGAGTTCGTGACCGCCGCCGGGATCACTCTCGGCATGGACGAGCTGTACAAG'
+};
+
+const COMPLEMENT_MAP = {A:'T', T:'A', G:'C', C:'G'};
+
+let currentSeq = '';
+let highlightPositions = new Set();
+
+function cleanSeq(s) {
+  return s.replace(/\s/g,'').toUpperCase().replace(/[^ATGC]/g,'');
+}
+
+function loadSample() {
+  const v = document.getElementById('sample-select').value;
+  if (v && SAMPLES[v]) {
+    document.getElementById('dna-input').value = SAMPLES[v];
+    analyze();
+  }
+}
+
+function clearInput() {
+  document.getElementById('dna-input').value = '';
+  document.getElementById('sample-select').value = '';
+  highlightPositions = new Set();
+  document.getElementById('motif-result').textContent = 'パターンを入力して検索してください';
+  document.getElementById('motif-input').value = '';
+  analyze();
+}
+
+function loadEnzyme() {
+  const v = document.getElementById('enzyme-preset').value;
+  if (v) document.getElementById('motif-input').value = v;
+  if (v && currentSeq) searchMotif();
+}
+
+function analyze() {
+  const raw = document.getElementById('dna-input').value;
+  currentSeq = cleanSeq(raw);
+
+  if (!currentSeq) {
+    document.getElementById('stats-section').classList.add('hidden');
+    document.getElementById('empty-state').classList.remove('hidden');
+    return;
+  }
+  document.getElementById('stats-section').classList.remove('hidden');
+  document.getElementById('empty-state').classList.add('hidden');
+
+  const len = currentSeq.length;
+  const counts = {A:0,T:0,G:0,C:0};
+  for (const b of currentSeq) if (counts[b] !== undefined) counts[b]++;
+
+  const gc = len > 0 ? ((counts.G + counts.C) / len * 100).toFixed(1) : 0;
+  document.getElementById('stat-len').textContent = len;
+  document.getElementById('stat-gc').textContent = gc + '%';
+  document.getElementById('stat-valid').textContent = Object.values(counts).reduce((a,b) => a+b, 0);
+  document.getElementById('stat-codons').textContent = Math.floor(len / 3);
+
+  ['A','T','G','C'].forEach(b => {
+    const pct = len > 0 ? (counts[b]/len*100).toFixed(1) : 0;
+    document.getElementById('bar-'+b).style.width = pct+'%';
+    document.getElementById('pct-'+b).textContent = `${counts[b]} (${pct}%)`;
+  });
+
+  renderSequence();
+  renderComplement();
+  renderCodons();
+  if (document.getElementById('motif-input').value) searchMotif();
+}
+
+function renderSequence() {
+  const display = document.getElementById('sequence-display');
+  let html = '';
+  const LINE = 60;
+  for (let i = 0; i < currentSeq.length; i++) {
+    const b = currentSeq[i];
+    const cls = 'base-'+b || 'base-other';
+    const hlCls = highlightPositions.has(i) ? ' base-highlight' : '';
+    html += `<span class="${cls}${hlCls}" title="位置 ${i+1}">${b}</span>`;
+    if ((i+1) % LINE === 0 && i < currentSeq.length-1) html += '\n';
+  }
+  display.innerHTML = html;
+}
+
+function renderComplement() {
+  const comp = currentSeq.split('').map(b => COMPLEMENT_MAP[b] || 'N').join('');
+  const display = document.getElementById('complement-display');
+  let html = '';
+  const LINE = 60;
+  comp.split('').forEach((b, i) => {
+    const orig = currentSeq[i];
+    const cls = `base-${b}`;
+    html += `<span class="${cls}">${b}</span>`;
+    if ((i+1) % LINE === 0 && i < comp.length-1) html += '\n';
+  });
+  display.innerHTML = html;
+}
+
+function renderCodons() {
+  const display = document.getElementById('codon-display');
+  let html = '';
+  const LINE_CODONS = 15; // 15 codons per line
+  for (let i = 0; i < currentSeq.length; i += 3) {
+    const codon = currentSeq.slice(i, i+3);
+    const isATG = codon === 'ATG';
+    const isTAA = codon === 'TAA' || codon === 'TAG' || codon === 'TGA';
+    let spanClass = 'codon-block';
+    if (isATG) spanClass += ' border-green-400 bg-green-900/40';
+    else if (isTAA) spanClass += ' border-red-400 bg-red-900/40';
+    else spanClass += ' border-indigo-600';
+
+    html += `<span class="${spanClass}" title="コドン #${Math.floor(i/3)+1}: 位置${i+1}-${i+3}">`;
+    for (const b of codon) {
+      html += `<span class="base-${b}">${b}</span>`;
+    }
+    html += '</span>';
+    if (((i/3)+1) % LINE_CODONS === 0) html += '\n';
+  }
+  display.innerHTML = html + (currentSeq.length%3 !== 0 ? ' <span class="text-slate-500 text-xs">(末尾不完全)</span>' : '');
+}
+
+function searchMotif() {
+  const pattern = document.getElementById('motif-input').value.trim().toUpperCase();
+  const resultEl = document.getElementById('motif-result');
+  highlightPositions = new Set();
+
+  if (!pattern) { resultEl.textContent = 'パターンを入力してください'; renderSequence(); return; }
+  if (!currentSeq) { resultEl.textContent = 'まず配列を入力してください'; return; }
+
+  const positions = [];
+  let idx = 0;
+  while (true) {
+    const found = currentSeq.indexOf(pattern, idx);
+    if (found === -1) break;
+    positions.push(found+1);
+    for (let i = found; i < found+pattern.length; i++) highlightPositions.add(i);
+    idx = found + 1;
+  }
+
+  if (positions.length === 0) {
+    resultEl.innerHTML = `<span class="text-red-400">「${pattern}」は見つかりませんでした</span>`;
+  } else {
+    resultEl.innerHTML = `<span class="text-yellow-400">「${pattern}」が <strong>${positions.length}箇所</strong> 見つかりました</span><br>
+      <span class="text-slate-400 text-xs">位置: ${positions.slice(0,20).join(', ')}${positions.length>20?' ...(以降省略)':''}</span>`;
+  }
+  renderSequence();
+}
+
+// Auto-start
+document.getElementById('dna-input').value = SAMPLES.brca1.slice(0,120);
+analyze();
+</script>
+</body>
+</html>
